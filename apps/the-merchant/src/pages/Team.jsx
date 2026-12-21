@@ -348,7 +348,6 @@ export default function Team({ session, onBack }) {
         )}
       </div>
 
-}
     </div>
   )
 }

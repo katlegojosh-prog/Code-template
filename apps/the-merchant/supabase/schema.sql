@@ -74,10 +74,6 @@ drop policy if exists "Logged-in users can insert products" on public.products;
 create policy "Logged-in users can insert products"
   on public.products for insert to authenticated with check (auth.uid() = created_by);
 
-drop policy if exists "Logged-in users can update products" on public.products;
-create policy "Logged-in users can update products"
-  on public.products for update to authenticated using (true) with check (true);
-
 -- Managers read the whole trail; staff read their own actions.
 create or replace function public.is_manager()
 returns boolean
@@ -93,6 +89,69 @@ $$;
 
 revoke all on function public.is_manager() from anon;
 grant execute on function public.is_manager() to authenticated;
+
+drop policy if exists "Logged-in users can update products" on public.products;
+drop policy if exists "Managers can update products" on public.products;
+create policy "Managers can update products"
+  on public.products for update to authenticated
+  using (public.is_manager())
+  with check (public.is_manager());
+
+drop policy if exists "Staff can close or reopen products" on public.products;
+create policy "Staff can close or reopen products"
+  on public.products for update to authenticated
+  using (not public.is_manager())
+  with check (not public.is_manager());
+
+-- Staff can change status and attribution only; managers retain full product editing.
+create or replace function public.enforce_product_update_permissions()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if auth.role() is null or auth.role() = 'service_role' then
+    return new;
+  end if;
+
+  if auth.role() <> 'authenticated' then
+    raise exception 'Only authenticated users can update products' using errcode = '42501';
+  end if;
+
+  if public.is_manager() then
+    return new;
+  end if;
+
+  if row(new.name, new.size, new.barcode, new.quantity, new.expiry_date, new.created_by)
+    is distinct from
+     row(old.name, old.size, old.barcode, old.quantity, old.expiry_date, old.created_by) then
+    raise exception 'Only managers can edit product details' using errcode = '42501';
+  end if;
+
+  if not (
+    (old.status in ('in-stock', 'active') and new.status in ('sold', 'trashed', 'stock-out'))
+    or (old.status in ('sold', 'trashed', 'stock-out') and new.status = 'in-stock')
+  ) then
+    raise exception 'Staff can only close or reopen products' using errcode = '42501';
+  end if;
+
+  new.updated_by := auth.jwt() ->> 'email';
+  if new.status = 'in-stock' then
+    new.closed_by := null;
+    new.closed_at := null;
+  else
+    new.closed_by := auth.jwt() ->> 'email';
+    new.closed_at := now();
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists enforce_product_update_permissions on public.products;
+create trigger enforce_product_update_permissions
+  before update on public.products
+  for each row execute function public.enforce_product_update_permissions();
 
 drop policy if exists "Logged-in users can read events" on public.product_events;
 drop policy if exists "Read events: own or manager" on public.product_events;
@@ -110,11 +169,37 @@ create policy "Users read own profile"
 
 drop policy if exists "Users insert own profile" on public.profiles;
 create policy "Users insert own profile"
-  on public.profiles for insert to authenticated with check (auth.uid() = id);
+  on public.profiles for insert to authenticated
+  with check (auth.uid() = id and role = 'Staff');
 
 drop policy if exists "Users update own profile" on public.profiles;
 create policy "Users update own profile"
   on public.profiles for update to authenticated using (auth.uid() = id);
+
+-- Role changes are reserved for service-role or privileged database operations.
+create or replace function public.prevent_authenticated_role_escalation()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if auth.role() is not null and auth.role() <> 'service_role' then
+    if tg_op = 'INSERT' and new.role is distinct from 'Staff' then
+      raise exception 'Only administrators can assign profile roles' using errcode = '42501';
+    end if;
+    if tg_op = 'UPDATE' and new.role is distinct from old.role then
+      raise exception 'Only administrators can change profile roles' using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists prevent_authenticated_role_escalation on public.profiles;
+create trigger prevent_authenticated_role_escalation
+  before insert or update of role on public.profiles
+  for each row execute function public.prevent_authenticated_role_escalation();
 
 -- First manager bootstrap: after creating the first auth user, add their row.
 --   insert into public.profiles (id, full_name, role)

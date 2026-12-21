@@ -7,11 +7,18 @@ const allowedHosts = (process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS || '')
   .split(',')
   .map((h) => h.trim())
   .filter(Boolean)
+const host = allowedHosts.length ? '0.0.0.0' : '127.0.0.1'
 
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: '0.0.0.0',
+    host,
+    port: 3000,
+    strictPort: true,
+    allowedHosts,
+  },
+  preview: {
+    host,
     port: 3000,
     strictPort: true,
     allowedHosts,

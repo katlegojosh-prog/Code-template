@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import Login from './pages/Login'
-import Home from './pages/Home'
-import AddProduct from './pages/AddProduct'
-import History from './pages/History'
-import Digest from './pages/Digest'
-import Team from './pages/Team'
-import Activity from './pages/Activity'
 import UpdateBanner from './components/UpdateBanner'
 import { getSession, listActiveProducts, listDoneProducts, signOut } from './lib/store'
 import { identifyUser, reportError } from './lib/monitoring'
+
+const Login = lazy(() => import('./pages/Login'))
+const Home = lazy(() => import('./pages/Home'))
+const AddProduct = lazy(() => import('./pages/AddProduct'))
+const History = lazy(() => import('./pages/History'))
+const Digest = lazy(() => import('./pages/Digest'))
+const Team = lazy(() => import('./pages/Team'))
+const Activity = lazy(() => import('./pages/Activity'))
 
 export default function App() {
   const [session, setSession] = useState(null)
@@ -132,7 +133,15 @@ export default function App() {
 
   return (
     <>
-      {content}
+      <Suspense
+        fallback={
+          <div className="app-shell items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-gold" />
+          </div>
+        }
+      >
+        {content}
+      </Suspense>
       <UpdateBanner />
     </>
   )
